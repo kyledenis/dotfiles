@@ -1,0 +1,26 @@
+{
+  "title": "CommitMessage",
+  "type": "object",
+  "required": ["type", "scope", "subject", "body"],
+  "properties": {
+    "type": {
+      "type": "string",
+      "enum": ["feat", "fix", "chore", "docs", "refactor", "perf", "test", "style", "build", "ci"],
+      "description": "Use feat for new features/flags/configs, fix for bug/safety fixes, refactor for code restructuring, docs for docs-only changes, chore only for routine maintenance"
+    },
+    "scope": {
+      "type": "string",
+      "description": "Short lowercase scope (package or area name, no spaces or slashes)"
+    },
+    "subject": {
+      "type": "string",
+      "description": "Concise imperative present-tense lowercase summary (25-48 chars, no trailing period, never repeat type or scope)"
+    },
+    "body": {
+      "type": "string",
+      "description": "Empty string unless adding concrete facts not already in subject; max 2 short factual sentences, no vague filler like 'for better maintainability'"
+    }
+  },
+  "x-order": ["type", "scope", "subject", "body"],
+  "additionalProperties": false
+}

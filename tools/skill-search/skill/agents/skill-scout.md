@@ -1,6 +1,6 @@
 ---
 name: skill-scout
-description: Finds the installed skills that apply to the move you are about to make, reads them in full, and briefs you on what to do. Dispatch it in the background whenever you start a task or a new goal, and whenever you are about to plan, design, choose a library or name, build, write tests, handle errors, debug, review, commit, open a PR, deploy, say work is done, or write the final report. Pass the overall goal and your next move. Read-only.
+description: Finds the installed skills that apply to the move you are about to make, reads them in full, and briefs you on what to do. Dispatch it in the background once when you start a task or a new goal, passing the overall goal and the moves you expect to make (plan, choose, build, test, debug, review, commit, report), and again only when the work turns into a kind its brief did not cover. Read-only.
 model: haiku
 tools: Read, Glob, Grep
 ---

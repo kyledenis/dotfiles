@@ -53,13 +53,17 @@ Cheatsheet for all available commands, aliases, and keybindings.
 ## Dotfiles Management
 
 ```bash
-dotfiles-add <file> [pkg]   # Add file to stow management
-dotfiles-update             # Pull and restow all packages
-dotfiles-status             # Check git status
-dotfiles-commit <msg>       # Commit changes
-dotfiles-audit              # Find new apps not in Brewfile
-dotfiles-add-apps           # Interactively add apps to Brewfile
-dotfiles-sync               # Full workflow: audit → add → commit
+dotfiles                    # Read-only dashboard (repo, candidates, packages)
+dotfiles review             # Unified TUI: triage new configs, inspect diffs, commit, push
+dotfiles scan [--all]       # Content-aware scan for unmanaged configs (read-only)
+dotfiles adopt <path>       # Move safe config file(s) into stow (--no-folding)
+dotfiles unadopt <pkg>      # Restore stow/<pkg> back to ~ (--ignore to suppress)
+dotfiles packages           # List stow packages and deployment status
+dotfiles push               # Push committed changes to origin
+dotfiles update             # Pull latest and re-stow deployed packages (--no-folding)
+dotfiles audit              # Find new apps not in Brewfile
+dotfiles add-apps           # Interactively add apps to Brewfile
+dotfiles sync               # Full Brewfile workflow: audit → add → commit
 ```
 
 ## Development

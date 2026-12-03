@@ -14,6 +14,7 @@
 .ssh/*_ed25519
 .ssh/known_hosts
 .ssh/authorized_keys
+.ssh/config.local
 
 # ============================================================================
 # GPG/PGP private keys
@@ -32,6 +33,8 @@
 .azure/*
 .config/gcloud
 .config/gcloud/*
+.config/cloudflare
+.config/cloudflare/*
 
 # ============================================================================
 # Kubernetes and container orchestration
@@ -112,6 +115,8 @@
 # ============================================================================
 .env
 .env.*
+**/.env
+**/.env.*
 *.env
 .envrc
 

@@ -59,6 +59,7 @@ fi
 # --------------------------------------------------
 # MKALIAS:START
 alias ..='cd ..'
+alias buu='brew update && brew upgrade'
 alias cat='bat'
 alias cla='claude'
 alias cls='clear'

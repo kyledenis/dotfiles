@@ -128,6 +128,7 @@
 # macOS system files
 # ============================================================================
 .DS_Store
+**/.DS_Store
 .CFUserTextEncoding
 .Trash
 .Trash/*
@@ -223,6 +224,28 @@ Calibre Library/*
 # ============================================================================
 .1password
 .1password/*
+.config/op
+.config/op/*
+
+# ============================================================================
+# Runtime/telemetry-only XDG tool directories
+# ============================================================================
+.config/configstore
+.config/configstore/*
+.config/ccusage
+.config/ccusage/*
+.config/browseruse
+.config/browseruse/*
+.config/.wrangler
+.config/.wrangler/*
+.config/docker
+.config/docker/*
+.config/ghidra
+.config/ghidra/*
+.config/pypoetry
+.config/pypoetry/*
+.config/vercel-plugin
+.config/vercel-plugin/*
 
 # ============================================================================
 # AI tools (frequently changing, ephemeral, or separately managed)
@@ -287,3 +310,5 @@ Calibre Library/*
 # ============================================================================
 .gitconfig.bak-*
 .aider.chat.history.md
+.config/engram
+.config/engram/*

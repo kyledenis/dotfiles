@@ -20,7 +20,6 @@ set -e
 RED='\033[0;31m'
 GREEN='\033[0;32m'
 YELLOW='\033[1;33m'
-BLUE='\033[0;34m'
 CYAN='\033[0;36m'
 BOLD='\033[1m'
 DIM='\033[2m'
@@ -32,17 +31,11 @@ DOTFILES_DIR="$(dirname "$SCRIPT_DIR")"
 STOW_DIR="$DOTFILES_DIR/stow"
 TARGET_DIR="$HOME"
 
-# Packages whose target directory also holds state the application writes.
-# Stow folds an absent target into a single directory symlink, which would put
-# that runtime state inside this repository.
-NO_FOLD_PACKAGES=("claude")
-
-stow_flags() {
-    local package="$1" p
-    for p in "${NO_FOLD_PACKAGES[@]}"; do
-        [ "$p" = "$package" ] && { echo "--no-folding"; return; }
-    done
-}
+# Always link individual files rather than folding directories into stow/.
+# Folding an absent target (e.g. ~/.claude or ~/.config/<app>) turns it into a
+# single directory symlink, causing runtime state, logs, and tokens to land
+# inside this public repository.
+STOW_FLAGS=(--no-folding)
 
 # Options
 RESTOW=false
@@ -211,7 +204,7 @@ if [ "$FORCE" = false ] && [ "$DELETE" = false ] && [ "$DRY_RUN" = false ]; then
         # Check if stow would conflict
         cd "$STOW_DIR"
 
-        if stow -n -v $(stow_flags "$package") -t "$TARGET_DIR" "$package" 2>&1 | grep -q "existing target"; then
+        if stow -n -v "${STOW_FLAGS[@]}" -t "$TARGET_DIR" "$package" 2>&1 | grep -q "existing target"; then
             print_warning "Conflicts detected for package: $package"
             NEEDS_BACKUP=true
         fi
@@ -227,7 +220,7 @@ if [ "$FORCE" = false ] && [ "$DELETE" = false ] && [ "$DRY_RUN" = false ]; then
             cd "$STOW_DIR"
 
             # Get list of files that would be linked
-            stow -n -v $(stow_flags "$package") -t "$TARGET_DIR" "$package" 2>&1 | grep "existing target" | while read -r line; do
+            stow -n -v "${STOW_FLAGS[@]}" -t "$TARGET_DIR" "$package" 2>&1 | grep "existing target" | while read -r line; do
                 # Extract file path from stow output
                 if [[ $line =~ existing\ target\ is\ (.+)\ not ]]; then
                     conflicting_file="${BASH_REMATCH[1]}"
@@ -286,9 +279,9 @@ elif [ "$RESTOW" = true ]; then
         print_info "Restowing $package..."
 
         if [ "$DRY_RUN" = true ]; then
-            stow -n -R -v $(stow_flags "$package") -t "$TARGET_DIR" "$package"
+            stow -n -R -v "${STOW_FLAGS[@]}" -t "$TARGET_DIR" "$package"
         else
-            if stow -R $(stow_flags "$package") -t "$TARGET_DIR" "$package" 2>&1; then
+            if stow -R "${STOW_FLAGS[@]}" -t "$TARGET_DIR" "$package" 2>&1; then
                 print_success "$package restowed"
             else
                 print_error "$package restow failed"
@@ -303,9 +296,9 @@ else
         print_info "Deploying $package..."
 
         if [ "$DRY_RUN" = true ]; then
-            stow -n -v $(stow_flags "$package") -t "$TARGET_DIR" "$package"
+            stow -n -v "${STOW_FLAGS[@]}" -t "$TARGET_DIR" "$package"
         else
-            if stow $(stow_flags "$package") -t "$TARGET_DIR" "$package" 2>&1; then
+            if stow "${STOW_FLAGS[@]}" -t "$TARGET_DIR" "$package" 2>&1; then
                 print_success "$package deployed"
             else
                 print_error "$package deployment failed"

@@ -289,8 +289,8 @@ if [ "$FORCE_MODE" = true ]; then
     stow -D -t "$HOME" "$PACKAGE_NAME" 2>/dev/null || true
 fi
 
-# Stow the package
-stow -v -t "$HOME" "$PACKAGE_NAME" 2>&1 | grep -v "^LINK:" || true
+# Stow the package (file-level symlinks so runtime state stays out of stow/)
+stow --no-folding -v -t "$HOME" "$PACKAGE_NAME" 2>&1 | grep -v "^LINK:" || true
 
 print_success "Symlinked: $FILE_PATH -> $TARGET_PATH"
 
