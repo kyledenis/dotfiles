@@ -441,7 +441,11 @@ def format_conventional_commit(
     if len(subj) > max_subj:
         cut = subj[:max_subj].rsplit(" ", 1)[0].rstrip(",;:-")
         # Avoid dangling conjunctions/prepositions when trimming
-        dangling = {"and", "or", "with", "for", "to", "in", "of", "the", "a", "an", "from", "by", "on"}
+        dangling = {
+            "and", "or", "with", "for", "to", "in", "of", "the", "a", "an",
+            "from", "by", "on", "at", "as", "into", "across", "via", "over",
+            "under", "through", "using", "about", "within", "without",
+        }
         words = cut.split()
         while len(words) > 2 and words[-1].lower() in dangling:
             words.pop()
@@ -459,6 +463,8 @@ def format_conventional_commit(
         one_line = " ".join(para.split())
         if not one_line:
             continue
+        if re.match(r"^[a-z]{2,}\s", one_line):
+            one_line = one_line[0].upper() + one_line[1:]
         paragraphs.append(textwrap.fill(one_line, width=72))
 
     if not paragraphs:
@@ -742,58 +748,223 @@ def _compact_diff(diff: str, max_chars: int) -> str:
     return "\n".join(out)
 
 
-def _build_diff_context(groups: list[dict[str, Any]], dotfiles_dir: Path, max_chars: int = 5500) -> str:
-    # Put code/config packages ahead of docs/repo so the model weights primary changes first
-    def _prio(g: dict[str, Any]) -> tuple[int, str]:
-        if g["kind"] in ("modified", "new"):
-            return (0, g["name"])
-        if g["name"] in ("scripts", "tools", "bootstrap"):
-            return (1, g["name"])
-        return (2, g["name"])
+def _file_change_info(f: dict[str, Any], dotfiles_dir: Path) -> dict[str, Any]:
+    """Compute churn stats and diff/text payload for a single changed file."""
+    rel = f["path"]
+    status = f["status"]
+    if status == "deleted":
+        return {"file": f, "adds": 0, "dels": 1, "churn": 1, "label": "deleted", "diff": "", "text": ""}
+    if f["is_binary"]:
+        return {"file": f, "adds": 1, "dels": 0, "churn": 1, "label": "binary", "diff": "", "text": ""}
+    if status in ("untracked", "added"):
+        full = dotfiles_dir / rel
+        try:
+            text = full.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            text = ""
+        n_lines = max(1, len(text.splitlines())) if text else 0
+        return {
+            "file": f,
+            "adds": n_lines,
+            "dels": 0,
+            "churn": n_lines,
+            "label": f"+{n_lines}",
+            "diff": "",
+            "text": text,
+        }
+    diff = _git_diff_text(dotfiles_dir, rel)
+    adds = 0
+    dels = 0
+    for ln in diff.splitlines():
+        if ln.startswith("+") and not ln.startswith("+++"):
+            adds += 1
+        elif ln.startswith("-") and not ln.startswith("---"):
+            dels += 1
+    return {
+        "file": f,
+        "adds": adds,
+        "dels": dels,
+        "churn": adds + dels,
+        "label": f"+{adds}/-{dels}",
+        "diff": diff,
+        "text": "",
+    }
 
-    ordered = sorted(groups, key=_prio)
-    chunks: list[str] = []
+
+def _compact_added_file(text: str, max_chars: int) -> str:
+    """Keep header/docstrings and key definitions of newly added files within budget."""
+    if len(text) <= max_chars:
+        return text
+    out: list[str] = []
     used = 0
-    for g in ordered:
-        if g["blocked"]:
-            continue
-        file_list = ", ".join(f"[{f['status']}] {f['rel_in_pkg']}" for f in g["files"][:12])
-        if len(g["files"]) > 12:
-            file_list += f" (+{len(g['files']) - 12} more)"
-        header = f"Area: {g['name']} ({len(g['files'])} file(s): {file_list})\n"
-        chunks.append(header)
-        used += len(header)
-        per_file_cap = max(450, (max_chars - used) // max(1, min(len(g["files"]), 6)))
-        for f in g["files"]:
+    import_run = 0
+    for ln in text.splitlines():
+        stripped = ln.strip()
+        if stripped.startswith(("import ", "from ")) and " import " in f" {stripped} ":
+            import_run += 1
+            if import_run > 3:
+                continue
+        else:
+            import_run = 0
+        clipped = ln[:160]
+        if used + len(clipped) + 1 > max_chars and out:
+            break
+        out.append(clipped)
+        used += len(clipped) + 1
+    return "\n".join(out)
+
+
+def _render_file_snippet(info: dict[str, Any], cap: int) -> str:
+    f = info["file"]
+    disp = f["rel_in_pkg"]
+    status = f["status"]
+    if status == "deleted":
+        return f"DELETED file: {disp}\n"
+    if f["is_binary"]:
+        return f"BINARY file ({status}): {disp}\n"
+    if status in ("untracked", "added"):
+        body = _compact_added_file(info["text"], max(160, cap - len(disp) - 20))
+        return f"ADDED file: {disp} ({info['label']} lines)\n{body}\n"
+    compact = _compact_diff(info["diff"], max(180, cap - len(disp) - 24))
+    return f"MODIFIED diff: {disp}\n{compact}\n"
+
+
+def _build_single_group_context(g: dict[str, Any], dotfiles_dir: Path, max_chars: int = 5500) -> str:
+    infos = [_file_change_info(f, dotfiles_dir) for f in g["files"]]
+    if not infos:
+        return ""
+
+    # Sort highest-impact files first so small alphabetical edits never crowd out major additions
+    infos.sort(
+        key=lambda x: (
+            -x["churn"],
+            0 if x["file"]["status"] in ("untracked", "added") else 1,
+            x["file"]["rel_in_pkg"],
+        )
+    )
+
+    total_adds = sum(x["adds"] for x in infos)
+    total_dels = sum(x["dels"] for x in infos)
+    status_counts: dict[str, int] = {}
+    for x in infos:
+        st = "added" if x["file"]["status"] in ("untracked", "added") else x["file"]["status"]
+        status_counts[st] = status_counts.get(st, 0) + 1
+    breakdown = ", ".join(f"{cnt} {st}" for st, cnt in sorted(status_counts.items()))
+    kind_note = "newly adopted package, " if g["kind"] == "new" else ""
+
+    chunks: list[str] = [
+        f"Area: {g['name']} ({kind_note}{len(infos)} file(s): {breakdown}; total +{total_adds}/-{total_dels} lines)\n"
+        "Files by impact:\n"
+    ]
+    for x in infos[:24]:
+        st = "added" if x["file"]["status"] in ("untracked", "added") else x["file"]["status"]
+        chunks.append(f"- [{st}] {x['file']['rel_in_pkg']} ({x['label']})\n")
+    if len(infos) > 24:
+        chunks.append(f"- ... (+{len(infos) - 24} more files)\n")
+    chunks.append("\n")
+
+    used = sum(len(c) for c in chunks)
+    remaining = max(0, max_chars - used)
+    if remaining < 200:
+        return "".join(chunks)[:max_chars]
+
+    # Allocate a fair budget across the top K highest-impact files so none starves the rest
+    top = infos[:8]
+    per_file_cap = max(280, min(1800 if len(top) <= 2 else 1100, remaining // len(top)))
+    for x in top:
+        if used >= max_chars:
+            break
+        cap = min(per_file_cap, max_chars - used)
+        snippet = _render_file_snippet(x, cap)[:cap]
+        chunks.append(snippet)
+        used += len(snippet)
+
+    return "".join(chunks)
+
+
+def _build_combined_context(groups: list[dict[str, Any]], dotfiles_dir: Path, max_chars: int = 5500) -> str:
+    active = [g for g in groups if not g["blocked"]]
+    if not active:
+        return ""
+    if len(active) == 1:
+        return _build_single_group_context(active[0], dotfiles_dir, max_chars=max_chars)
+
+    enriched: list[dict[str, Any]] = []
+    for g in active:
+        infos = [_file_change_info(f, dotfiles_dir) for f in g["files"]]
+        infos.sort(key=lambda x: (-x["churn"], x["file"]["rel_in_pkg"]))
+        adds = sum(x["adds"] for x in infos)
+        dels = sum(x["dels"] for x in infos)
+        enriched.append({
+            "group": g,
+            "infos": infos,
+            "adds": adds,
+            "dels": dels,
+            "churn": adds + dels,
+        })
+
+    # Order areas by total churn descending so major overhauls lead instead of alphabetical order
+    enriched.sort(key=lambda e: (-e["churn"], e["group"]["name"]))
+
+    total_files = sum(len(e["infos"]) for e in enriched)
+    total_adds = sum(e["adds"] for e in enriched)
+    total_dels = sum(e["dels"] for e in enriched)
+
+    chunks: list[str] = [
+        f"COMBINED COMMIT across {len(enriched)} areas ({total_files} files; total +{total_adds}/-{total_dels} lines).\n"
+        "Summarize the overall changes across ALL major areas — never focus on just one file.\n\n"
+        "Areas by impact:\n"
+    ]
+    for idx, e in enumerate(enriched, start=1):
+        g = e["group"]
+        subj = commit_subject_line(g.get("message", ""))
+        top_files = ", ".join(x["file"]["rel_in_pkg"] for x in e["infos"][:4])
+        if len(e["infos"]) > 4:
+            top_files += f" (+{len(e['infos']) - 4} more)"
+        kind_tag = "adopted" if g["kind"] == "new" else g["kind"]
+        chunks.append(
+            f"{idx}. {g['name']} [{kind_tag}, {len(e['infos'])} file(s), +{e['adds']}/-{e['dels']}]: {subj}\n"
+            f"   files: {top_files}\n"
+        )
+
+    used = sum(len(c) for c in chunks)
+
+    # For small multi-area commits (2-3 groups), also include balanced diff excerpts from EVERY group.
+    # For larger combined commits (4+ groups), the complete per-area overview keeps focus across all areas.
+    if len(enriched) <= 3 and used + 400 < max_chars:
+        chunks.append("\nKey diff excerpts (balanced across all areas):\n")
+        used = sum(len(c) for c in chunks)
+        per_group_cap = max(350, (max_chars - used) // len(enriched))
+        for e in enriched:
             if used >= max_chars:
                 break
-            rel = f["path"]
-            disp = f["rel_in_pkg"]
-            if f["status"] == "deleted":
-                line = f"DELETED file: {disp}\n"
-                chunks.append(line)
-                used += len(line)
-            elif f["is_binary"]:
-                line = f"BINARY file ({f['status']}): {disp}\n"
-                chunks.append(line)
-                used += len(line)
-            elif f["status"] == "untracked":
-                full = dotfiles_dir / rel
-                try:
-                    body = full.read_text(encoding="utf-8", errors="replace")[: min(900, per_file_cap)]
-                except OSError:
-                    body = ""
-                snippet = f"ADDED file: {disp}\n{body}\n"
-                piece = snippet[: max(0, max_chars - used)]
-                chunks.append(piece)
-                used += len(piece)
-            else:
-                diff = _compact_diff(_git_diff_text(dotfiles_dir, rel), min(1800, per_file_cap))
-                snippet = f"MODIFIED diff: {disp}\n{diff}\n"
-                piece = snippet[: max(0, max_chars - used)]
-                chunks.append(piece)
-                used += len(piece)
-    return "".join(chunks)
+            g = e["group"]
+            hdr = f"--- {g['name']} ---\n"
+            chunks.append(hdr)
+            used += len(hdr)
+            g_budget = min(per_group_cap - len(hdr), max_chars - used)
+            top_infos = e["infos"][:2]
+            if not top_infos or g_budget < 120:
+                continue
+            per_file_cap = max(120, g_budget // len(top_infos))
+            for x in top_infos:
+                if used >= max_chars:
+                    break
+                cap = min(per_file_cap, max_chars - used)
+                snippet = _render_file_snippet(x, cap)[:cap]
+                chunks.append(snippet)
+                used += len(snippet)
+
+    return "".join(chunks)[:max_chars]
+
+
+def _build_diff_context(groups: list[dict[str, Any]], dotfiles_dir: Path, max_chars: int = 5500) -> str:
+    active = [g for g in groups if not g["blocked"]]
+    if not active:
+        return ""
+    if len(active) == 1:
+        return _build_single_group_context(active[0], dotfiles_dir, max_chars=max_chars)
+    return _build_combined_context(active, dotfiles_dir, max_chars=max_chars)
 
 
 _FM_INSTRUCTIONS = (
@@ -805,6 +976,7 @@ _FM_INSTRUCTIONS = (
     "  * fix: bug fix, input validation, quoting/safety fix, or removing broken/legacy config\n"
     "  * refactor: restructuring or extracting code/config without changing behavior\n"
     "  * docs: documentation-only changes (if scripts/code AND docs changed, use feat/fix/refactor)\n"
+    "  * test: test-only changes (ONLY use when test files like *.bats or *.test.* changed)\n"
     "  * chore: routine maintenance, adopting/untracking existing configs, housekeeping\n"
     "- scope: use the suggested scope (or 'dotfiles' when combining multiple areas).\n"
     "- subject: start directly with an imperative present-tense verb (add, fix, update, remove, "
@@ -832,7 +1004,16 @@ def _generate_via_apple_fm(
     if not schema_path.is_file():
         return None
 
-    user_prompt = f"Suggested scope: {scope_hint}\n\n{context}"
+    if len(groups) > 1:
+        user_prompt = (
+            f"Suggested scope: {scope_hint}\n"
+            "This is a COMBINED commit across multiple areas. Write an overarching subject "
+            "summarizing the main theme across the top areas (never focus on just one file), "
+            "and use the body (1-2 short factual sentences) to list the main areas changed.\n\n"
+            f"{context}"
+        )
+    else:
+        user_prompt = f"Suggested scope: {scope_hint}\n\n{context}"
     try:
         res = subprocess.run(
             [
@@ -868,11 +1049,22 @@ def _generate_via_apple_fm(
     if not isinstance(data, dict) or not data.get("subject"):
         return None
 
+    # Guard against model hallucinating 'test' when no test files were touched
+    raw_type = str(data.get("type", "chore")).strip().lower()
+    if raw_type == "test":
+        has_test_file = any(
+            re.search(r"(^|/)(tests?/|[^/]*(_test|\.test|\.spec)\.[^/]+$|[^/]+\.bats$)", f["path"])
+            for g in groups
+            for f in g["files"]
+        )
+        if not has_test_file:
+            raw_type = "chore" if all(g["kind"] == "new" for g in groups) else "feat"
+
     # Keep trivial 1-file changes subject-only to avoid noisy filler bodies
     total_files = sum(len(g["files"]) for g in groups)
     body = "" if total_files <= 1 else str(data.get("body", ""))
     return format_conventional_commit(
-        str(data.get("type", "chore")),
+        raw_type,
         str(data.get("scope", scope_hint)),
         str(data.get("subject", "")),
         body,
@@ -969,16 +1161,16 @@ def ai_generate_commit_message(groups: list[dict[str, Any]], dotfiles_dir: Path)
     if not context.strip():
         return "", fallback
 
-    single_scope = groups[0]["name"] if len(groups) == 1 else None
-    scope_hint = single_scope or "dotfiles"
+    forced_scope = groups[0]["name"] if len(groups) == 1 else "dotfiles"
+    scope_hint = forced_scope
 
     if provider in ("auto", "fm"):
-        msg = _generate_via_apple_fm(groups, context, scope_hint, single_scope)
+        msg = _generate_via_apple_fm(groups, context, scope_hint, forced_scope)
         if msg:
             return "apple-fm", msg
 
     if provider == "claude":
-        msg = _generate_via_claude(groups, context, scope_hint, single_scope)
+        msg = _generate_via_claude(groups, context, scope_hint, forced_scope)
         if msg:
             return "claude", msg
 

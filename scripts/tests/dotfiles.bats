@@ -550,3 +550,125 @@ PYEOF
     [ "$status" -eq 0 ]
     [[ "$output" == *"tv shows"* ]]
 }
+
+@test "multi-file and combined diff context ranks by impact and covers all areas" {
+    # 1. Multi-file single group: tiny alphabetical tweak + large newly added CLI script
+    printf '#!/usr/bin/env bash\necho old\n' > "$DOTFILES_DIR/scripts/a-small.sh"
+    git -C "$DOTFILES_DIR" add scripts/a-small.sh
+    git -C "$DOTFILES_DIR" commit -q --no-verify -m "chore: seed small script"
+    printf '#!/usr/bin/env bash\necho updated\n' > "$DOTFILES_DIR/scripts/a-small.sh"
+
+    python3 - "$DOTFILES_DIR/scripts/z-new-cli.py" <<'PYEOF'
+import sys
+from pathlib import Path
+lines = ['#!/usr/bin/env python3', '"""Unified dotfiles CLI engine."""']
+lines += [f"import mod_{i}" for i in range(10)]
+lines += ["def run_review():", "    return 'unified review loop'"]
+lines += [f"def helper_{i}(): return {i}" for i in range(120)]
+Path(sys.argv[1]).write_text("\n".join(lines) + "\n", encoding="utf-8")
+PYEOF
+
+    # 2. Five more packages (including tiny alphabetical 'aaa' and larger 'zzz')
+    mkdir -p "$DOTFILES_DIR/stow/aaa/.config/aaa" \
+             "$DOTFILES_DIR/stow/bbb/.config/bbb" \
+             "$DOTFILES_DIR/stow/ccc/.config/ccc" \
+             "$DOTFILES_DIR/stow/ddd/.config/ddd" \
+             "$DOTFILES_DIR/stow/zzz/.config/zzz"
+    printf 'flag=1\n' > "$DOTFILES_DIR/stow/aaa/.config/aaa/conf"
+    printf 'opt=1\n' > "$DOTFILES_DIR/stow/bbb/.config/bbb/conf"
+    printf 'opt=2\n' > "$DOTFILES_DIR/stow/ccc/.config/ccc/conf"
+    printf 'opt=3\n' > "$DOTFILES_DIR/stow/ddd/.config/ddd/conf"
+    python3 -c 'print("\n".join(f"setting_{i} = {i}" for i in range(60)))' > "$DOTFILES_DIR/stow/zzz/.config/zzz/conf"
+
+    local fake_fm="$TEST_ROOT/fake-fm-combined"
+    cat > "$fake_fm" <<'EOF'
+#!/usr/bin/env bash
+cat >/dev/null
+cat <<'JSON'
+{"type":"feat","scope":"aaa","subject":"add unified dotfiles CLI and package configs","body":"Adds the dotfiles CLI engine in scripts and adopts aaa, bbb, ccc, ddd, and zzz configs."}
+JSON
+EOF
+    chmod +x "$fake_fm"
+
+    DOTFILES_FM_BIN="$fake_fm" DOTFILES_AI_PROVIDER=auto run python3 - "$DOTFILES_DIR" <<'PYEOF'
+import importlib.util, sys
+from pathlib import Path
+repo = Path(sys.argv[1])
+spec = importlib.util.spec_from_file_location("dc", repo / "scripts/lib/dotfiles-core.py")
+dc = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(dc)
+
+groups = dc.collect_changes(repo)
+by_name = {g["name"]: g for g in groups}
+
+# Single multi-file group: z-new-cli.py (134 lines) must appear ahead of a-small.sh (2 lines), and skip excess imports
+scripts_ctx = dc._build_diff_context([by_name["scripts"]], repo)
+assert "Files by impact:" in scripts_ctx
+assert scripts_ctx.index("z-new-cli.py") < scripts_ctx.index("a-small.sh"), scripts_ctx
+assert "Unified dotfiles CLI engine" in scripts_ctx
+assert "def run_review():" in scripts_ctx
+assert "a-small.sh" in scripts_ctx
+
+# Large combined commit (6 groups): ALL groups present, highest-churn ('scripts', then 'zzz') before tiny 'aaa'
+all_ctx = dc._build_diff_context(groups, repo)
+assert "COMBINED COMMIT across 6 areas" in all_ctx
+for name in ("scripts", "aaa", "bbb", "ccc", "ddd", "zzz"):
+    assert f"{name} [" in all_ctx, f"missing {name} in combined context:\n{all_ctx}"
+assert all_ctx.index("scripts [") < all_ctx.index("zzz [") < all_ctx.index("aaa ["), all_ctx
+assert "Key diff excerpts" not in all_ctx  # 4+ areas stay focused on full per-area summary
+
+# Small combined commit (2 groups): includes balanced diff excerpts for BOTH groups
+small_ctx = dc._build_diff_context([by_name["aaa"], by_name["zzz"]], repo)
+assert "Key diff excerpts" in small_ctx
+assert "--- zzz ---" in small_ctx and "--- aaa ---" in small_ctx
+
+# Combined AI generation locks scope to 'dotfiles' even if model emits a single-package scope ('aaa')
+prov, msg = dc.ai_generate_commit_message(groups, repo)
+assert prov == "apple-fm"
+assert msg.startswith("feat(dotfiles): "), msg
+
+# Trimming drops dangling prepositions like 'across' and capitalizes prose body lines
+trimmed = dc.format_conventional_commit(
+    "feat", "dotfiles",
+    "add core dotfiles CLI engine and secret scanning across dotfiles",
+    "added CLI core and secret scanning.",
+)
+subj_line, _, body_line = trimmed.splitlines()
+assert not subj_line.endswith(" across"), subj_line
+assert body_line.startswith("Added CLI core"), body_line
+PYEOF
+    [ "$status" -eq 0 ]
+}
+
+@test "AI commit type 'test' is kept for files in a test folder and replaced when no test file changed" {
+    mkdir -p "$DOTFILES_DIR/scripts/tests" "$DOTFILES_DIR/stow/aaa/.config/aaa"
+    printf 'VALUE = 1\n' > "$DOTFILES_DIR/scripts/tests/helper.py"
+    printf 'flag=1\n' > "$DOTFILES_DIR/stow/aaa/.config/aaa/conf"
+
+    local fake_fm="$TEST_ROOT/fake-fm-test-type"
+    cat > "$fake_fm" <<'EOF'
+#!/usr/bin/env bash
+cat >/dev/null
+echo '{"type":"test","scope":"x","subject":"add shared values","body":""}'
+EOF
+    chmod +x "$fake_fm"
+
+    DOTFILES_FM_BIN="$fake_fm" DOTFILES_AI_PROVIDER=auto run python3 - "$DOTFILES_DIR" <<'PYEOF'
+import importlib.util, sys
+from pathlib import Path
+repo = Path(sys.argv[1])
+spec = importlib.util.spec_from_file_location("dc", repo / "scripts/lib/dotfiles-core.py")
+dc = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(dc)
+
+by_name = {g["name"]: g for g in dc.collect_changes(repo)}
+assert [f["path"] for f in by_name["scripts"]["files"]] == ["scripts/tests/helper.py"], by_name["scripts"]["files"]
+
+prov, msg = dc.ai_generate_commit_message([by_name["scripts"]], repo)
+assert prov == "apple-fm" and msg.startswith("test(scripts): "), (prov, msg)
+
+prov, msg = dc.ai_generate_commit_message([by_name["aaa"]], repo)
+assert prov == "apple-fm" and msg.startswith("chore(aaa): "), (prov, msg)
+PYEOF
+    [ "$status" -eq 0 ]
+}
