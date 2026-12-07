@@ -7,6 +7,7 @@ import { embedQuery, Vectors } from "../src/embed.ts";
 import { catalogue, rank, search } from "../src/find.ts";
 import { loadOverrides } from "../src/render.ts";
 import { loadStore } from "../src/store.ts";
+import { docs } from "../src/searcher.ts";
 import { loadTaxonomy, taxonomyPath } from "../src/taxonomy.ts";
 
 // query -> skills that should be near the top (any one of them counts as a hit)
@@ -37,13 +38,10 @@ for (const c of CASES) {
   c[1] = c[1].filter((w) => known.has(w));
   if (!c[1].length) throw new Error(`none of the skills "${c[0]}" expects is installed`);
 }
-const when = new Map(entries.map((e) => [e.id, e.when]));
-const moments = Number(process.env.EVAL_MOMENTS ?? 2);
-const docs = cards.map((c) => ({ ...c, when: c.moments.slice(0, moments).map((m) => when.get(m) ?? m) }));
 const embed = config.embed && process.env.EVAL_MODEL ? { ...config.embed, model: process.env.EVAL_MODEL } : config.embed;
 if (!embed) throw new Error("embedding is off in config.yaml");
 const vectors = new Vectors(config.stateDir, embed.model);
-const missing = await vectors.update(docs, embed, 300_000);
+const missing = await vectors.update(docs(cards, entries), embed, 300_000);
 if (missing) throw new Error(`${missing} skills still have no vector`);
 
 const pos = (list: { name: string }[], want: string[]) => {

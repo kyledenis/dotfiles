@@ -7916,36 +7916,43 @@ function invocation(source, name, slashable) {
   if (source === "npx" && slashable(name)) return `/${name}`;
   return void 0;
 }
+var MOMENTS_SEARCHED = 2;
+var K1 = 1.2;
+var B = 0.75;
+var terms = (s) => s.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 1);
 function keyword(cards2, query, entries) {
-  const words = query.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 1);
+  const words = [...new Set(terms(query))];
   const by = /* @__PURE__ */ new Map();
   if (!words.length) return { words, by };
-  const when = new Map(entries.map((e) => [e.id, `${e.id} ${e.when}`]));
-  const starts = words.map((w) => new RegExp(`(^|[^a-z0-9])${w}`));
-  for (const c of cards2) {
-    const name = c.name.toLowerCase();
-    const moments = c.moments.map((m) => when.get(m) ?? m).join(" ").toLowerCase();
-    const description = c.description.toLowerCase();
-    let hits = 0;
-    let score = 0;
-    for (const re of starts) {
-      const s = (re.test(name) ? 3 : 0) + (re.test(description) ? 2 : 0) + (re.test(moments) ? 1 : 0);
-      if (s) hits++;
-      score += s;
-    }
-    if (hits) by.set(c.id, { hits, score });
+  const when = new Map(entries.map((e) => [e.id, e.when]));
+  const docs2 = cards2.map((c) => {
+    const ws = terms([c.name, c.name, c.name, c.description, ...c.moments.slice(0, MOMENTS_SEARCHED).map((m) => when.get(m) ?? m)].join(" "));
+    const tf = /* @__PURE__ */ new Map();
+    for (const w of ws) tf.set(w, (tf.get(w) ?? 0) + 1);
+    return { tf, len: ws.length };
+  });
+  const vocab = [...new Set(docs2.flatMap((d) => [...d.tf.keys()]))];
+  const avg = docs2.reduce((n, d) => n + d.len, 0) / docs2.length;
+  for (const q of words) {
+    const forms = vocab.filter((w) => w.startsWith(q));
+    const tfs = docs2.map((d) => forms.reduce((n, w) => n + (d.tf.get(w) ?? 0), 0));
+    const df = tfs.filter(Boolean).length;
+    const idf = Math.log(1 + (docs2.length - df + 0.5) / (df + 0.5));
+    tfs.forEach((f, i) => {
+      if (f) by.set(cards2[i].id, (by.get(cards2[i].id) ?? 0) + idf * f * (K1 + 1) / (f + K1 * (1 - B + B * docs2[i].len / avg)));
+    });
   }
   return { words, by };
 }
 function search(cards2, query, entries) {
   const { words, by } = keyword(cards2, query, entries);
   if (!words.length) return cards2;
-  return cards2.filter((c) => by.has(c.id)).sort((a, b) => by.get(b.id).hits - by.get(a.id).hits || by.get(b.id).score - by.get(a.id).score || a.name.localeCompare(b.name));
+  return cards2.filter((c) => by.has(c.id)).sort((a, b) => by.get(b.id) - by.get(a.id) || a.name.localeCompare(b.name));
 }
 var RRF_K = 60;
 function rank(cards2, query, entries, sims) {
   if (!sims?.size) return search(cards2, query, entries);
-  if (!keyword(cards2, query, entries).words.length) return cards2;
+  if (!terms(query).length) return cards2;
   const score = /* @__PURE__ */ new Map();
   const add = (list) => list.forEach((c, i) => score.set(c.id, (score.get(c.id) ?? 0) + 1 / (RRF_K + i + 1)));
   add([...cards2].sort((a, b) => (sims.get(b.id) ?? -1) - (sims.get(a.id) ?? -1)));
@@ -8292,13 +8299,12 @@ function fingerprint(config2, extra) {
 }
 
 // src/searcher.ts
-var MOMENTS_EMBEDDED = 2;
 var BAND = 0.1;
 var FLOOR = 0.45;
 var MEANING_MAX = 20;
 function docs(cards2, entries) {
   const when = new Map(entries.map((e) => [e.id, e.when]));
-  return cards2.map((c) => ({ id: c.id, name: c.name, description: c.description, when: c.moments.slice(0, MOMENTS_EMBEDDED).map((m) => when.get(m) ?? m) }));
+  return cards2.map((c) => ({ id: c.id, name: c.name, description: c.description, when: c.moments.slice(0, MOMENTS_SEARCHED).map((m) => when.get(m) ?? m) }));
 }
 function matchesOf(ranked, keywordHits, sims) {
   const hit = new Set(keywordHits.map((c) => c.id));

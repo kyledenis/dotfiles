@@ -220,11 +220,11 @@ test("catalogue: moments by fit, slash commands per source, hidden skills left o
   assert.deepEqual(catalogue(findFixture(), entries, render, { "refactor-kit": { hide: true } }, () => false).map((c) => c.name), ["flaky-hunter", "systematic-debugging"]);
 });
 
-test("search: more matched words first, then name over description over moment, at word starts", () => {
+test("search: the name weighs most, rare words outweigh common ones, and words match at word starts", () => {
   const cards = catalogue(findFixture(), entries, render, {}, () => false);
-  // "debug": name (3) + moment debug-failure (1) beats moment only (1); refactor-kit has no match.
+  // "debug": in systematic-debugging's name and moment line, only in flaky-hunter's moment line; refactor-kit has no match.
   assert.deepEqual(search(cards, "debug", entries).map((c) => c.name), ["systematic-debugging", "flaky-hunter"]);
-  // "flaky test": flaky-hunter matches both words, systematic-debugging only "test" (in its description).
+  // "flaky test": flaky-hunter has "flaky" in its name, description and moments; systematic-debugging only in a moment line.
   assert.deepEqual(search(cards, "flaky test", entries).map((c) => c.name), ["flaky-hunter", "systematic-debugging"]);
   // "ode" is inside "code" but starts no word, so nothing matches.
   assert.deepEqual(search(cards, "ode", entries), []);
@@ -291,7 +291,7 @@ test("search: a skill's own description outranks a moment line it shares with ma
   };
   const flakyMoment: Entry[] = entries.map((e) => (e.id === "write-tests" ? { ...e, when: "writing tests, or chasing a flaky test" } : e));
   const cards = catalogue(store, flakyMoment, render, {}, () => false);
-  // Both match "flaky test" twice; the owner says "flaky" itself (2), the bystander only inherits it from the moment (1).
+  // Both inherit "flaky test" from the moment line; the owner also says it in its own description.
   assert.deepEqual(search(cards, "flaky test", flakyMoment).map((c) => c.name), ["noise-filter", "aaa-generic"]);
 });
 
@@ -315,6 +315,18 @@ test("rank: meaning and keyword ranks add up, so a skill near the top of both wi
   assert.deepEqual(rank(cards, "serene", [], sims).map((c) => c.name), ["gamma", "beta", "alpha"]);
   // Without similarities it is the keyword search.
   assert.deepEqual(rank(cards, "flaky", []).map((c) => c.name), ["beta"]);
+});
+
+test("search: a rare word the query shares with one skill outranks common words it shares with all of them", () => {
+  const cards = [
+    card("flaky-hunter", "Finds flaky tests and pins their cause."),
+    card("android-kit", "Shows how to ship the Android app and its tools to the store."),
+    card("release-notes", "How to write the notes and send them when it ships."),
+    card("deploy-helper", "How to push the build and check it is up."),
+    card("copy-editor", "How to tighten the words and keep it short."),
+  ];
+  // android-kit matches five query words (the, and, how, to, it) and flaky-hunter four, but only flaky-hunter has "flaky" and "test".
+  assert.equal(search(cards, "the flaky test and how to fix it", [])[0].name, "flaky-hunter");
 });
 
 test("matchesOf: keyword hits always show; by meaning only skills close to the best, above the floor, at most MEANING_MAX", () => {

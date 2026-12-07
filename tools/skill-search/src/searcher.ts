@@ -1,10 +1,8 @@
 import { matches, type Config } from "./config.ts";
 import { embedQuery, isLocal, Vectors, type Doc, type Embed } from "./embed.ts";
-import { rank, search, type Card } from "./find.ts";
+import { MOMENTS_SEARCHED, rank, search, type Card } from "./find.ts";
 import type { Entry } from "./taxonomy.ts";
 
-/** How many of a skill's moments, best fit first, go into the text that is embedded for it. */
-export const MOMENTS_EMBEDDED = 2;
 /**
  * By meaning, a skill matches when it is within BAND of the closest skill's similarity and above FLOOR, and at
  * most MEANING_MAX skills match on meaning alone: a query unlike any skill still has near neighbours, and its
@@ -20,7 +18,7 @@ export type Result = { cards: Card[]; mode: Mode };
 /** Embedding text for each card: name, description and the "when" lines of its best-fitting moments. */
 export function docs(cards: Card[], entries: Entry[]): Doc[] {
   const when = new Map(entries.map((e) => [e.id, e.when]));
-  return cards.map((c) => ({ id: c.id, name: c.name, description: c.description, when: c.moments.slice(0, MOMENTS_EMBEDDED).map((m) => when.get(m) ?? m) }));
+  return cards.map((c) => ({ id: c.id, name: c.name, description: c.description, when: c.moments.slice(0, MOMENTS_SEARCHED).map((m) => when.get(m) ?? m) }));
 }
 
 /** The skills worth showing for a query: every keyword match, plus those close to the best match by meaning. */

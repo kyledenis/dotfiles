@@ -26,42 +26,49 @@ function invocation(source: string, name: string, slashable: (name: string) => b
   return undefined;
 }
 
-type Hits = { hits: number; score: number };
+/** How many of a skill's moments, best fit first, count toward the text that both searches read. */
+export const MOMENTS_SEARCHED = 2;
+/** BM25 constants: K1 caps how much repeating a word adds, B how much a long text is marked down. */
+const K1 = 1.2;
+const B = 0.75;
+
+const terms = (s: string) => s.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 1);
 
 /**
- * Scores cards by how many query words they contain, then by where: a word in the name counts 3, in the
- * skill's own description 2, in a moment it is filed under 1 (moment lines are shared by many skills, so they
- * rank last). Words match at word starts, so "test" finds "tests" but not "latest".
+ * BM25 over each skill's name (counted three times), description and the "when" lines of its best-fitting
+ * moments. A query word matches every word it starts, so "test" finds "tests" but not "latest", and is weighed by
+ * how few skills it matches: "flaky" counts for a lot, "to" (in "to", "tools", "tokens") for almost nothing.
  */
-function keyword(cards: Card[], query: string, entries: Entry[]): { words: string[]; by: Map<string, Hits> } {
-  const words = query.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 1);
-  const by = new Map<string, Hits>();
+function keyword(cards: Card[], query: string, entries: Entry[]): { words: string[]; by: Map<string, number> } {
+  const words = [...new Set(terms(query))];
+  const by = new Map<string, number>();
   if (!words.length) return { words, by };
-  const when = new Map(entries.map((e) => [e.id, `${e.id} ${e.when}`]));
-  const starts = words.map((w) => new RegExp(`(^|[^a-z0-9])${w}`));
-  for (const c of cards) {
-    const name = c.name.toLowerCase();
-    const moments = c.moments.map((m) => when.get(m) ?? m).join(" ").toLowerCase();
-    const description = c.description.toLowerCase();
-    let hits = 0;
-    let score = 0;
-    for (const re of starts) {
-      const s = (re.test(name) ? 3 : 0) + (re.test(description) ? 2 : 0) + (re.test(moments) ? 1 : 0);
-      if (s) hits++;
-      score += s;
-    }
-    if (hits) by.set(c.id, { hits, score });
+  const when = new Map(entries.map((e) => [e.id, e.when]));
+  const docs = cards.map((c) => {
+    const ws = terms([c.name, c.name, c.name, c.description, ...c.moments.slice(0, MOMENTS_SEARCHED).map((m) => when.get(m) ?? m)].join(" "));
+    const tf = new Map<string, number>();
+    for (const w of ws) tf.set(w, (tf.get(w) ?? 0) + 1);
+    return { tf, len: ws.length };
+  });
+  const vocab = [...new Set(docs.flatMap((d) => [...d.tf.keys()]))];
+  const avg = docs.reduce((n, d) => n + d.len, 0) / docs.length;
+  for (const q of words) {
+    const forms = vocab.filter((w) => w.startsWith(q));
+    const tfs = docs.map((d) => forms.reduce((n, w) => n + (d.tf.get(w) ?? 0), 0));
+    const df = tfs.filter(Boolean).length;
+    const idf = Math.log(1 + (docs.length - df + 0.5) / (df + 0.5));
+    tfs.forEach((f, i) => {
+      if (f) by.set(cards[i].id, (by.get(cards[i].id) ?? 0) + (idf * f * (K1 + 1)) / (f + K1 * (1 - B + (B * docs[i].len) / avg)));
+    });
   }
   return { words, by };
 }
 
-/** Keyword matches only, most matched words first, then by where they matched. */
+/** Keyword matches only, best BM25 score first. */
 export function search(cards: Card[], query: string, entries: Entry[]): Card[] {
   const { words, by } = keyword(cards, query, entries);
   if (!words.length) return cards;
-  return cards
-    .filter((c) => by.has(c.id))
-    .sort((a, b) => by.get(b.id)!.hits - by.get(a.id)!.hits || by.get(b.id)!.score - by.get(a.id)!.score || a.name.localeCompare(b.name));
+  return cards.filter((c) => by.has(c.id)).sort((a, b) => by.get(b.id)! - by.get(a.id)! || a.name.localeCompare(b.name));
 }
 
 /** Reciprocal-rank constant: higher flattens the gap between first and tenth place in each list. */
@@ -74,7 +81,7 @@ export const RRF_K = 60;
  */
 export function rank(cards: Card[], query: string, entries: Entry[], sims?: Map<string, number>): Card[] {
   if (!sims?.size) return search(cards, query, entries);
-  if (!keyword(cards, query, entries).words.length) return cards;
+  if (!terms(query).length) return cards;
   const score = new Map<string, number>();
   const add = (list: Card[]) => list.forEach((c, i) => score.set(c.id, (score.get(c.id) ?? 0) + 1 / (RRF_K + i + 1)));
   add([...cards].sort((a, b) => (sims.get(b.id) ?? -1) - (sims.get(a.id) ?? -1)));
