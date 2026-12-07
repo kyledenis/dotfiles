@@ -67,9 +67,15 @@ export function render(store: Store, entries: Entry[], config: Config): { files:
   for (const e of entries) {
     const list = byEntry.get(e.id)!.sort((a, b) => b.p - a.p || store.skills[a.skill].name.localeCompare(store.skills[b.skill].name));
     if (!list.length) continue;
-    const rel = `${e.axis === "activity" ? "activities" : "domains"}/${e.id}.md`;
+    const dir = e.axis === "activity" ? "activities" : "domains";
+    const rel = `${dir}/${e.id}.md`;
+    const more = list.length > ENTRY_TOP ? `${dir}/${e.id}.more.md` : undefined;
     written.add(rel);
-    writeIfChanged(join(config.dataDir, rel), entryFile(e, list, store, config, overrides));
+    writeIfChanged(join(config.dataDir, rel), entryFile(e, list.slice(0, ENTRY_TOP), 0, store, config, overrides, more ? { path: join(config.dataDir, more), count: list.length - ENTRY_TOP } : undefined));
+    if (more) {
+      written.add(more);
+      writeIfChanged(join(config.dataDir, more), entryFile(e, list.slice(ENTRY_TOP), ENTRY_TOP, store, config, overrides));
+    }
   }
   for (const dir of ["activities", "domains"]) {
     const full = join(config.dataDir, dir);
@@ -77,12 +83,18 @@ export function render(store: Store, entries: Entry[], config: Config): { files:
     for (const f of readdirSync(full)) if (f.endsWith(".md") && !written.has(`${dir}/${f}`)) unlinkSync(join(full, f));
   }
   writeIfChanged(join(config.dataDir, "INDEX.md"), index(entries, byEntry, Object.keys(store.skills).length, pending.length, config));
-  return { files: written.size, placed, unplaced, pending };
+  return { files: [...written].filter((f) => !f.endsWith(".more.md")).length, placed, unplaced, pending };
 }
 
-function entryFile(e: Entry, list: Placement[], store: Store, config: Config, overrides: Record<string, Override>): string {
-  const lines = [`# ${e.id}`, "", `When ${e.when}.`, "", "Ranked by fit. Read the top ones that match the task; open a SKILL.md by its path.", ""];
-  list.forEach((p, i) => {
+/** An entry file lists this many skills, best fit first; the rest go to a second file it names, so a reader stops at the best fits. */
+export const ENTRY_TOP = 15;
+
+function entryFile(e: Entry, list: Placement[], from: number, store: Store, config: Config, overrides: Record<string, Override>, more?: { path: string; count: number }): string {
+  const lines = from
+    ? [`# ${e.id}, continued`, "", `When ${e.when}.`, "", `Skills ranked ${from + 1} and below, after the top ${from} in ${e.id}.md. Open a SKILL.md by its path.`, ""]
+    : [`# ${e.id}`, "", `When ${e.when}.`, "", "Ranked by fit. Read the top ones that match the task; open a SKILL.md by its path.", ""];
+  list.forEach((p, j) => {
+    const i = from + j;
     const v = store.skills[p.skill];
     const notes = [
       ...risks(v, config.render, overrideFor(overrides, p.skill, v)).map((r) => `ask first: ${r}`),
@@ -92,6 +104,7 @@ function entryFile(e: Entry, list: Placement[], store: Store, config: Config, ov
     if (v.description) lines.push(`   ${clip(v.description, 260)}`);
     lines.push(`   \`${tilde(v.path)}\`${notes.length ? " · " + notes.join(" · ") : ""}`);
   });
+  if (more) lines.push("", `${more.count} more, ranked lower: \`${tilde(more.path)}\`. Open it only when none above fit.`);
   return lines.join("\n") + "\n";
 }
 

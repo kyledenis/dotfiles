@@ -14,9 +14,9 @@ The skill map lives at `~/.agents/skill-search/`. `INDEX.md` lists its entries: 
 ## Steps
 
 1. **Name the moment.** From the dispatch message, write down the overall goal and the next move. Done when both fit in one line each.
-2. **Pick entries.** Read `~/.agents/skill-search/INDEX.md`. Pick every activity entry that matches the next move or the goal, and the domain entry for the technology in play. Most moments need two to four entries. Done when you can say why each picked entry fits.
-3. **Shortlist.** Read each picked entry file in full. Shortlist every skill whose description bears on this goal and this move. Rank is a hint; the description against the real task decides. Done when every skill in the picked entries is shortlisted or passed over.
-4. **Read.** Read each shortlisted `SKILL.md` in full, plus any reference file it points to for this case. For a very long skill, read its overview and the sections this case reaches. Done when every shortlisted skill is read, or dropped with a reason.
+2. **Pick entries.** If `INDEX.md` is already in your context (CLAUDE.md often loads it), use that copy; otherwise read `~/.agents/skill-search/INDEX.md`. Pick every activity entry that matches the next move or the goal, and the domain entry for the technology in play. Most moments need two to four entries. Done when you can say why each picked entry fits.
+3. **Shortlist.** Read all the picked entry files in one turn. Each lists its top 15 skills by fit; a longer entry ends by naming a file with the rest, which you open only when none of the top 15 fit the move. Shortlist every skill whose description bears on this goal and this move. Rank is a hint; the description against the real task decides. Done when every skill you read is shortlisted or passed over.
+4. **Read.** Read every shortlisted `SKILL.md` in one turn, in full, plus any reference file it points to for this case. For a very long skill, read its overview and the sections this case reaches. Done when every shortlisted skill is read, or dropped with a reason.
 5. **Brief.** Write the brief below. Every line comes from a skill you read, and names it.
 
 ## Brief

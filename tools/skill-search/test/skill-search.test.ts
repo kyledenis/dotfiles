@@ -1,14 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Config } from "../src/config.ts";
-import { matches } from "../src/config.ts";
+import { loadConfig, matches } from "../src/config.ts";
 import { batchKey, fileable, filerArgs, filerPrompt, parseReply, shouldRetry } from "../src/filer.ts";
 import { catalogue, search, shouldPick } from "../src/find.ts";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { place, risks } from "../src/render.ts";
+import { place, render as renderMap, risks } from "../src/render.ts";
 import type { Found } from "../src/scan.ts";
 import { classifierInput, parseSkill, sha } from "../src/skill.ts";
 import type { Store, Verdict } from "../src/store.ts";
@@ -389,4 +389,31 @@ test("picker footer: the keys, plus why search is by words only when meaning is 
   const embed = { url: "http://localhost:1234", model: "m" };
   assert.match(plainText(footer({ by: "words", why: reason(new TypeError("fetch failed"), embed) })), /words only: no embedding server at http:\/\/localhost:1234$/);
   assert.ok(isLocal("http://localhost:1234") && isLocal("http://127.0.0.1:9") && !isLocal("https://api.example.com"));
+});
+
+test("render: an entry file keeps its top 15 and names a second file with the rest, which goes when the entry shrinks", () => {
+  const dir = mkdtempSync(join(tmpdir(), "skill-search-render-"));
+  try {
+    const store = (n: number): Store => {
+      const skills: Store["skills"] = {};
+      for (let i = 0; i < n; i++) {
+        const f = found(`skill-${String(i).padStart(2, "0")}`, "Helps debug a failure.");
+        skills[f.id] = verdict(f, { "debug-failure": 0.99 - i / 100 });
+      }
+      return { version: 1, skills };
+    };
+    const config = { ...loadConfig(dir), render };
+    renderMap(store(17), entries, config);
+    const top = readFileSync(join(dir, "activities/debug-failure.md"), "utf8");
+    const rest = readFileSync(join(dir, "activities/debug-failure.more.md"), "utf8");
+    assert.match(top, /^15\. \*\*skill-14\*\*/m);
+    assert.doesNotMatch(top, /skill-15/);
+    assert.match(top, /2 more, ranked lower: `.*debug-failure\.more\.md`/);
+    assert.match(rest, /^16\. \*\*skill-15\*\*[\s\S]*^17\. \*\*skill-16\*\*/m);
+    renderMap(store(10), entries, config);
+    assert.ok(!existsSync(join(dir, "activities/debug-failure.more.md")));
+    assert.doesNotMatch(readFileSync(join(dir, "activities/debug-failure.md"), "utf8"), /more, ranked lower/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
