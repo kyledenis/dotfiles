@@ -28,6 +28,7 @@ print_info()    { echo -e "${CYAN}ℹ${NC} $1"; }
 SETTINGS="$HOME/.claude/settings.json"
 SCRIPT_TARGET="$HOME/.claude/statusline-command.sh"
 STATUSLINE_COMMAND="~/.claude/statusline-command.sh"
+REFRESH_INTERVAL=30
 
 DRY_RUN=false
 case "${1:-}" in
@@ -47,13 +48,16 @@ if [ ! -e "$SCRIPT_TARGET" ]; then
 fi
 
 current=$(jq -r '.statusLine.command // empty' "$SETTINGS" 2>/dev/null || echo "")
-if [ "$current" = "$STATUSLINE_COMMAND" ]; then
+interval=$(jq -r '.statusLine.refreshInterval // empty' "$SETTINGS" 2>/dev/null || echo "")
+if [ "$current" = "$STATUSLINE_COMMAND" ] && [ "$interval" = "$REFRESH_INTERVAL" ]; then
     print_success "claude: status line already configured"
     exit 0
 fi
 
 if [ "$DRY_RUN" = true ]; then
-    if [ -n "$current" ]; then
+    if [ "$current" = "$STATUSLINE_COMMAND" ]; then
+        print_info "Would refresh status line every ${REFRESH_INTERVAL}s"
+    elif [ -n "$current" ]; then
         print_info "Would repoint status line: $current -> $STATUSLINE_COMMAND"
     else
         print_info "Would set status line to: $STATUSLINE_COMMAND"
@@ -81,8 +85,8 @@ if [ "$existed" = true ]; then
 fi
 
 merged=$(mktemp)
-jq --arg cmd "$STATUSLINE_COMMAND" \
-   '.statusLine = {"type": "command", "command": $cmd}' "$SETTINGS" > "$merged"
+jq --arg cmd "$STATUSLINE_COMMAND" --argjson every "$REFRESH_INTERVAL" \
+   '.statusLine += {"type": "command", "command": $cmd, "refreshInterval": $every}' "$SETTINGS" > "$merged"
 
 if ! jq -e . "$merged" >/dev/null 2>&1; then
     print_error "Merge produced invalid JSON — settings left untouched"
